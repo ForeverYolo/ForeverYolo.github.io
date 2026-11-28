@@ -1,0 +1,323 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>DiT 架构介绍 | ForeverYolo的博客</title><meta name="author" content="ForeverYolo"><meta name="copyright" content="ForeverYolo"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="DiT（Diffusion Transformer）是一种使用 Transformer 替代传统扩散模型中的 U-Net 的网络架构，由 William Peebles 和 Saining Xie 在 2022 年的论文《Scalable Diffusion Models with Transformers》中提出。 定位为什么需要 DiT?, 传统扩散模型很长一段时间基于 U-Net 的网络架构">
+<meta property="og:type" content="article">
+<meta property="og:title" content="DiT 架构介绍">
+<meta property="og:url" content="https://foreveryolo.github.io/posts/51296/index.html">
+<meta property="og:site_name" content="ForeverYolo的博客">
+<meta property="og:description" content="DiT（Diffusion Transformer）是一种使用 Transformer 替代传统扩散模型中的 U-Net 的网络架构，由 William Peebles 和 Saining Xie 在 2022 年的论文《Scalable Diffusion Models with Transformers》中提出。 定位为什么需要 DiT?, 传统扩散模型很长一段时间基于 U-Net 的网络架构">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://img.foreveryolo.top/blog/posts/aaDwadgf.jpg">
+<meta property="article:published_time" content="2026-11-25T10:17:11.000Z">
+<meta property="article:modified_time" content="2026-11-28T12:05:07.983Z">
+<meta property="article:author" content="ForeverYolo">
+<meta property="article:tag" content="Diffusion">
+<meta property="article:tag" content="Transformer">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://img.foreveryolo.top/blog/posts/aaDwadgf.jpg"><link rel="shortcut icon" href="/img/favicon.png"><link rel="canonical" href="https://foreveryolo.github.io/posts/51296/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//busuanzi.ibruce.info"/><meta name="baidu-site-verification" content="3cb4bb475c7dde65b56ca90f7afdabed"/><link rel="stylesheet" href="/css/index.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free/css/all.min.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fancyapps/ui/dist/fancybox.min.css" media="print" onload="this.media='all'"><script>const GLOBAL_CONFIG = { 
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.xml","preload":false,"languages":{"hits_empty":"找不到您查询的内容：${query}"}},
+  translate: undefined,
+  noticeOutdate: undefined,
+  highlight: {"plugin":"highlighjs","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":false},
+  copy: {
+    success: '复制成功',
+    error: '复制错误',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  date_suffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'fancybox',
+  Snackbar: undefined,
+  source: {
+    justifiedGallery: {
+      js: 'https://cdn.jsdelivr.net/npm/flickr-justified-gallery/dist/fjGallery.min.js',
+      css: 'https://cdn.jsdelivr.net/npm/flickr-justified-gallery/dist/fjGallery.min.css'
+    }
+  },
+  isPhotoFigcaption: false,
+  islazyload: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: false,
+  }
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'DiT 架构介绍',
+  isPost: true,
+  isHome: false,
+  isHighlightShrink: false,
+  isToc: true,
+  postUpdate: '2026-11-28 20:05:07'
+}</script><noscript><style type="text/css">
+  #nav {
+    opacity: 1
+  }
+  .justified-gallery img {
+    opacity: 1
+  }
+
+  #recent-posts time,
+  #post-meta time {
+    display: inline !important
+  }
+</style></noscript><script>(win=>{
+    win.saveToLocal = {
+      set: function setWithExpiry(key, value, ttl) {
+        if (ttl === 0) return
+        const now = new Date()
+        const expiryDay = ttl * 86400000
+        const item = {
+          value: value,
+          expiry: now.getTime() + expiryDay,
+        }
+        localStorage.setItem(key, JSON.stringify(item))
+      },
+
+      get: function getWithExpiry(key) {
+        const itemStr = localStorage.getItem(key)
+
+        if (!itemStr) {
+          return undefined
+        }
+        const item = JSON.parse(itemStr)
+        const now = new Date()
+
+        if (now.getTime() > item.expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return item.value
+      }
+    }
+  
+    win.getScript = url => new Promise((resolve, reject) => {
+      const script = document.createElement('script')
+      script.src = url
+      script.async = true
+      script.onerror = reject
+      script.onload = script.onreadystatechange = function() {
+        const loadState = this.readyState
+        if (loadState && loadState !== 'loaded' && loadState !== 'complete') return
+        script.onload = script.onreadystatechange = null
+        resolve()
+      }
+      document.head.appendChild(script)
+    })
+  
+      win.activateDarkMode = function () {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0d0d0d')
+        }
+      }
+      win.activateLightMode = function () {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#ffffff')
+        }
+      }
+      const t = saveToLocal.get('theme')
+    
+          if (t === 'dark') activateDarkMode()
+          else if (t === 'light') activateLightMode()
+        
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        if (asideStatus === 'hide') {
+          document.documentElement.classList.add('hide-aside')
+        } else {
+          document.documentElement.classList.remove('hide-aside')
+        }
+      }
+    
+    const detectApple = () => {
+      if(/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)){
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+    })(window)</script><link rel="stylesheet" href="/css/iconfont.css"><link rel="stylesheet" href="/css/myStyle.css"><link rel="stylesheet" href="/css/myIco.css"><link rel="stylesheet" href="/css/fontsetting.css"><script defer src="/live2d-widget-master/autoload.js"></script><!-- hexo injector head_end start -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.12.0/dist/katex.min.css">
+<!-- hexo injector head_end end --><meta name="generator" content="Hexo 6.3.0"></head><body><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img is-center"><img src="/img/avatar.jpg" onerror="onerror=null;src='/img/friend_404.gif'" alt="avatar"/></div><div class="sidebar-site-data site-data is-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">74</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">34</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">12</div></a></div><hr/><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page group" href="javascript:void(0);"><i class="fa-fw fas fa-list"></i><span> 休闲</span><i class="fas fa-chevron-down"></i></a><ul class="menus_item_child"><li><a class="site-page child" href="/music/"><i class="fa-fw fas fa-music"></i><span> 音乐</span></a></li><li><a class="site-page child" href="/books/"><i class="fa-fw fas fa-video"></i><span> 书籍</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/link/"><i class="fa-fw fas fa-link"></i><span> Link</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-heart"></i><span> 关于</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url('https://img.foreveryolo.top/blog/posts/aaDwadgf.jpg')"><nav id="nav"><span id="blog-info"><a href="/" title="ForeverYolo的博客"><span class="site-name">ForeverYolo的博客</span></a></span><div id="menus"><div id="search-button"><a class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page group" href="javascript:void(0);"><i class="fa-fw fas fa-list"></i><span> 休闲</span><i class="fas fa-chevron-down"></i></a><ul class="menus_item_child"><li><a class="site-page child" href="/music/"><i class="fa-fw fas fa-music"></i><span> 音乐</span></a></li><li><a class="site-page child" href="/books/"><i class="fa-fw fas fa-video"></i><span> 书籍</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/link/"><i class="fa-fw fas fa-link"></i><span> Link</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-heart"></i><span> 关于</span></a></div></div><div id="toggle-menu"><a class="site-page"><i class="fas fa-bars fa-fw"></i></a></div></div></nav><div id="post-info"><h1 class="post-title">DiT 架构介绍</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-11-25T10:17:11.000Z" title="发表于 2026-11-25 18:17:11">2026-11-25</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-11-28T12:05:07.983Z" title="更新于 2026-11-28 20:05:07">2026-11-28</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E4%BA%BA%E5%B7%A5%E6%99%BA%E8%83%BD/">人工智能</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">字数总计:</span><span class="word-count">2.4k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>8分钟</span></span><span class="post-meta-separator">|</span><span class="post-meta-pv-cv" id="" data-flag-title="DiT 架构介绍"><i class="far fa-eye fa-fw post-meta-icon"></i><span class="post-meta-label">阅读量:</span><span id="busuanzi_value_page_pv"><i class="fa-solid fa-spinner fa-spin"></i></span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="post-content" id="article-container"><p>DiT（Diffusion Transformer）是一种使用 Transformer 替代传统扩散模型中的 U-Net 的网络架构，由 William Peebles 和 Saining Xie 在 2022 年的论文<a target="_blank" rel="noopener" href="https://arxiv.org/abs/2212.09748">《Scalable Diffusion Models with Transformers》</a>中提出。</p>
+<h1 id="定位"><a href="#定位" class="headerlink" title="定位"></a>定位</h1><p>为什么需要 DiT?, 传统扩散模型很长一段时间基于 U-Net 的网络架构，这是一种是用 Conv 的架构，而自生成式大模型火起来之后，如果可以基于 Transformer 改造出适用于扩散模型的架构，将有助图像、文本、视频等多模态场景的发展，并且复用长期以来基于 Attention 的各种优化技术。</p>
+<p><img src="定位对比.png" alt="定位对比"></p>
+<h1 id="Image-DiT"><a href="#Image-DiT" class="headerlink" title="Image DiT"></a>Image DiT</h1><h2 id="架构总览"><a href="#架构总览" class="headerlink" title="架构总览"></a>架构总览</h2><p>以传统的 DiT-XL/2 为例，一个标准的生成 256 X 256 图像的 DiT 架构如下：</p>
+<p><img src="DiT-Structer.png" alt="DiT"></p>
+<p>其中的 Adaptive LayerNorm 是 DiT 区别于正常 Transformer 的核心，接下来逐步分析架构。</p>
+<h2 id="VAE-压缩"><a href="#VAE-压缩" class="headerlink" title="VAE 压缩"></a>VAE 压缩</h2><p>最开始输入的是 Latent 而不是图像，这个 Latent 就是图像经过 VAE 压缩过后的潜向量。</p>
+<p><img src="VAE.png" alt="VAE"></p>
+<p>这样做的核心原因和 VAE 存在的意义一致：为了降低后续计算的开销。（256 X 256 X 3 -&gt; 32 X 32 X 4），这里我们不赘述 VAE 的知识。</p>
+<h2 id="Token-表示"><a href="#Token-表示" class="headerlink" title="Token 表示"></a>Token 表示</h2><p>由于 Transformer 输入的是一系列的 Token，而不是二维图像，因此需要设计一种方法把潜向量转化为 Token 格式，可以借鉴 ViT 的设计思路：把 Latent 像图片一样切分成多个 Patch。</p>
+<p>假设 Patch Size 为 2 X 2，那么 N = 256，即最终切出 256 个 Patch，每一个 Patch 将被用来制作一个 Token。</p>
+<p>由假设可知，每个 Patch 的维度都是 2 X 2 X 4 = 16，为了得到一个隐藏维度为 1152 的 Token，我们显然可以通过一个 FFN 来进行：</p>
+<p><img src="Patch到Token.png" alt="Patch到Token"></p>
+<p>因此这个阶段的维度变化为：</p>
+
+$$\underbrace {[32,32,4]}_{{\rm{Latent}}} \to \underbrace {[256,16]}_{{\rm{Patchify}}} \to \underbrace {[256,1152]}_{{\rm{Embedding}}}$$
+
+<p>然后需要像普通 Transformer 一样加上位置编码，只不过这里是二维的位置编码，得到最终的 Token 表示：</p>
+
+$$H = {\mathop{\rm PatchEmbed}\nolimits} ({z_t}) + {E_{{\rm{pos}}}}$$
+
+<h2 id="Condition-Embedding"><a href="#Condition-Embedding" class="headerlink" title="Condition Embedding"></a>Condition Embedding</h2><p>扩散模型中有一个重要的条件，扩散步（T），以及希望生成什么内容时需要的文字/类别（原始 DiT 为类别，这里也以类别为例）</p>
+<ul>
+<li>时间步处理：对时间步进行正弦位置编码后通过 MLP：<script type="math/tex">{e_t} = {\mathop{\rm MLP}\nolimits} ({\mathop{\rm SinEmbed}\nolimits} (t))</script>。</li>
+<li>类别处理：直接使用 Embedding Table：<script type="math/tex">{e_y} = {\mathop{\rm Embedding}\nolimits} (y)</script>。</li>
+</ul>
+<p>两者相加得到：<script type="math/tex">c = {e_t} + {e_y}</script></p>
+<p>那么如何把这个蕴含了两者信息的向量注入 Transformer 呢？</p>
+<p>这样的注入需要满足注入对所有 Token 可见： 时间和生成方向是全局的，不是针对于局部的，论文就想到了在 LayerNorm 上进行改进。</p>
+<h2 id="Adaptive-Layer-Normalization"><a href="#Adaptive-Layer-Normalization" class="headerlink" title="Adaptive Layer Normalization"></a>Adaptive Layer Normalization</h2><p>普通的 LayerNorm： </p>
+
+$${\mathop{\rm LN}\nolimits} (h) = \gamma  \odot {{h - \mu } \over {\sqrt {{\sigma ^2} + } }} + \beta $$
+
+<p>其中，<script type="math/tex">\beta</script> 和 <script type="math/tex">\gamma</script> 是训练得到的模型参数，推理时固定。</p>
+<p>而 adaLN 的想法是：让缩放参数和平移参数根据条件动态生成。</p>
+
+$$\gamma ,\beta  = {\mathop{\rm MLP}\nolimits} (c)$$
+
+$${\mathop{\rm adaLN}\nolimits} (h,c) = (1 + \gamma (c)) \odot {\mathop{\rm Norm}\nolimits} (h) + \beta (c)$$
+
+<p>这样，同一个 Transformer，即使输入的图像 Token 完全一样，只要时间步不同，内部计算过程也会不同。</p>
+<p>更进一步地，为了提高模型潜在的表达能力，adaLN 同时设计了一个了 <script type="math/tex">\alpha</script> 来控制残差分支的输出，即</p>
+
+$$H' = H + {\alpha _1} \odot F(H)$$
+
+<p>在我们谈的这个标准模型里面，由于一个 DiT 有两层 LayerNorm（Attention 一层，FFN 一层），所以实际上一个 MLP 会生成 6 个向量。</p>
+
+$$({\beta _1},{\gamma _1},{\alpha _1},{\beta _2},{\gamma _2},{\alpha _2}) = MLP(c)$$
+
+<p>三个一组，分别控制两层 LayerNorm，同一张图像中的所有 Token 共享该层的条件调制参数，但是不同 DiT Block 有各自独立的条件投影矩阵。</p>
+<p>至于为什么往往 adaLN 后面还要加一个 Zero 叫做 adaLN-zero，这是因为 DiT 将生成这六个向量的最后一个线性层的权重和偏置初始化为 0。</p>
+<p>这使得训练开始时 <script type="math/tex">{\alpha _1} = {\alpha _2} = 0</script>，即每一个 DiT Block 在初始化时都是恒等映射，这样可以提高深层 Transformer 的训练稳定性，随后再逐渐学习各个残差分支应该发挥多大的作用。</p>
+
+$$H' = H + 0 \cdot {\mathop{\rm Attention}\nolimits} ({\hat H_1}) = H$$
+$$H'' = H' + 0 \cdot {\mathop{\rm MLP}\nolimits} ({\hat H_2}) = H'$$
+
+<h2 id="输出层"><a href="#输出层" class="headerlink" title="输出层"></a>输出层</h2><p>像 LLM 后面的 LM Head 一样，经过 28 层 DiT Block 之后，Hidden States 的维度仍然是 [256, 1152]，但我们最终需要的是和 Latent 空间对应的预测结果。</p>
+<p>而之前分析到，一个 Patch 的维度是 2 x 2 x 4 = 16，所以我们需要设计一个 FFN 做：[256, 1152] → [256, 16]，再将 Patch 拼接回去 [32,32,4]。</p>
+<p>而上文架构图中，为什么是 [256, 32] 则是因为实际上作者设计 DiT 时不止预测了噪声，还有用于反向过程的方差参数，所以通道数才变成了 8。</p>
+<h1 id="Video-DiT"><a href="#Video-DiT" class="headerlink" title="Video DiT"></a>Video DiT</h1><p>Video DiT 可以理解为将图像 DiT 从二维空间扩展到三维时空空间。</p>
+<p>普通 DiT 需要学习图像中不同空间位置之间的关系，而 Video DiT 不仅需要学习空间关系，还需要学习不同视频帧之间的时间关系。</p>
+<p>例如，生成一个人跑步的视频，不仅要保证每一帧中的人体结构正确，还要保证不同帧之间的动作连续、人物外观一致、背景变化合理。</p>
+<p>但从生成原理上来说，两者没有本质区别，它不是逐帧自回归生成视频，而是通常将整个视频片段作为一个整体进行迭代去噪。</p>
+<h2 id="架构总览-1"><a href="#架构总览-1" class="headerlink" title="架构总览"></a>架构总览</h2><p>下面以开源模型 Wan 2.1 为参考，介绍典型的 Video DiT 架构。</p>
+<p><img src="VideoDiT.png" alt="VideoDiT"></p>
+<p>其中的 Cross-Attention 是我们没提过的新架构，预测速度 v 则是和扩散模型方法 Flow Match 有关。</p>
+<h2 id="3D-VAE：时空压缩"><a href="#3D-VAE：时空压缩" class="headerlink" title="3D VAE：时空压缩"></a>3D VAE：时空压缩</h2><p>假设要生成一段视频：</p>
+<ul>
+<li>视频帧数：81 帧</li>
+<li>分辨率：720 × 1280</li>
+<li>通道数：3（RGB）</li>
+</ul>
+<p>那么原始维度为：<script type="math/tex">X \in {R^{81 \times 720 \times 1280 \times 3}}</script></p>
+<p>如果直接基于这个做，计算开销会非常大，所以我们同样仿照 Image DiT 那样，使用 3D VAE 做压缩，基于 Latent 来做后续。</p>
+<p>Wan 2.1 的配置：<script type="math/tex">{\rm{VAE Stride}} = (4,8,8)</script></p>
+<p>即时间维度压缩约 4 倍，高度和宽度分别压缩 8 倍。</p>
+<p><img src="3DVAE.png" alt="3DVAE"></p>
+<p>使用的 VAE 为保留首帧的因果 VAE，因此时间维度：<br>
+$$T' = 1 + {{81 - 1} \over 4} = 21$$
+<br>最终得到：<br>
+$$[81,720,1280,3]\buildrel {{\rm{3D VAE}}} \over\longrightarrow [21,90,160,16]$$
+</p>
+<p>这里的 16 是 Latent Channel 维度。</p>
+<h2 id="3D-Patchify"><a href="#3D-Patchify" class="headerlink" title="3D Patchify"></a>3D Patchify</h2><p>同样类比之前的 Image DiT，之前的 Patch Size 是 <script type="math/tex">({P_h},{P_w})</script></p>
+<p>那么视频的 Patch Size 是 <script type="math/tex">({P_t},{P_h},{P_w})</script>，在 Wan 2.1 中，数值为 （1，2，2）。</p>
+<p>所以每个维度上的 Patch 数量为：</p>
+<script type="math/tex; mode=display">{T_p} = 21,\quad {H_p} = 45,\quad {W_p} = 80</script><p>所以总的 Token 数量为 75600，每个 Patch 的原始维度为 1 x 2 x 2 x 16 = 64。</p>
+<p>同样地，设计一个 FFN，将每个 Patch 维度映射到 Token 的隐藏层维度。</p>
+<script type="math/tex; mode=display">[75600,64] \to [75600,5120]</script><h2 id="时空-Attention"><a href="#时空-Attention" class="headerlink" title="时空 Attention"></a>时空 Attention</h2><p>利用时空特性，这里有两种 Attention 方法</p>
+<h3 id="Full-Spatio-Temporal-Attention"><a href="#Full-Spatio-Temporal-Attention" class="headerlink" title="Full Spatio-Temporal Attention"></a>Full Spatio-Temporal Attention</h3><p>首先是 3D Patchify 后，可以发现，时间维度已经被展平了，那么可以采用和 Image DiT 类似地 Attention 方法，也就是全时空注意力：直接将所有时间位置和空间位置的 Token 拼接在一起，执行一次标准的双向 Self-Attention。</p>
+<p>假设 <script type="math/tex">X \in {R^{(THW) \times D}}</script>，那么分数矩阵的大小就是 <script type="math/tex">A \in {R^{(THW) \times (THW)}}</script></p>
+<p>每个 Token 都能够关注其他所有时间和空间位置的 Token，总的时间复杂度为 <script type="math/tex">O({T^2}{S^2}D)</script></p>
+<h3 id="Factorized-Spatial-Temporal-Attention"><a href="#Factorized-Spatial-Temporal-Attention" class="headerlink" title="Factorized Spatial-Temporal Attention"></a>Factorized Spatial-Temporal Attention</h3><p>另一种做法是，分别进行空间的 Attention 和 时间的 Attention</p>
+<ol>
+<li>Spatial Attention： 每个时间位置内部单独执行 Attention。<br><img src="Spatial.png" alt="Spatial"></li>
+<li>Temporal Attention：对于同一个空间位置，将所有时间位置上的 Token 取出来执行 Attention。<br><img src="Temporal.png" alt="Temporal"></li>
+</ol>
+<p>总的时间复杂度为  <script type="math/tex">O(T{S^2}D + S{T^2}D)</script></p>
+<h3 id="分析"><a href="#分析" class="headerlink" title="分析"></a>分析</h3><p>对于刚才的 81 帧视频，一个 Head 的 Attention Score 为 57 亿 ：2.74 亿，可以看到分离的时空注意力在计算开销上效果显著。</p>
+<p>问题是：同时间位置、不同空间位置的 Token 无法通过单个 Attention 操作直接交互，而是需要经过中间 Token 传递信息。</p>
+<p>所以一些大型视频生成模型依然采用 Full Attention，例如标准的 Wan 2.1。</p>
+<h2 id="Cross-Attention"><a href="#Cross-Attention" class="headerlink" title="Cross-Attention"></a>Cross-Attention</h2><p>之前原始 DiT 使用类别 Embedding 控制生成内容。</p>
+<p>但是 Video DiT 通常需要根据文本描述生成视频，所以可能这种注入方式信息不太够。</p>
+<p>所以 Wan 2.1 首先使用 T5 等 Text Encoder 得到文本 Hidden States，至于时间信息则仍然保存在 AdaLN 中。</p>
+
+$$C = {\mathop{\rm TextEncoder}\nolimits} ({\rm{Prompt}})$$
+
+<p>假设：</p>
+
+$$C \in {R^{M \times {D_{{\rm{text}}}}}}$$
+
+<p>那么在 Cross-Attention 中</p>
+
+$$\eqalign{
+  & Q = {X_{{\rm{video}}}}{W_Q}  \cr 
+  & K = C{W_K}  \cr 
+  & V = C{W_V} \cr} $$
+
+<h2 id="推理性能分析"><a href="#推理性能分析" class="headerlink" title="推理性能分析"></a>推理性能分析</h2><p>对于前面的例子，仅仅一个 Head 的 Attention Score 矩阵就有：$75600 \times 75600$</p>
+<p>如果使用 FP16 显式存储，就需要约 11.43 GB 的显存。</p>
+<p>这是一个 Head，而不是整个 Transformer Layer。</p>
+<p>因此推理优化就十分的有必要，例如 FlashAttention，以及一些 Diffusion Transformer 专门的优化，之后的节中将介绍这些方法。</p>
+<ul>
+<li>Timestep Embedding Aware Cache</li>
+<li>Ring Attention / Ulysses</li>
+<li>CFG Parallel</li>
+</ul>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta">文章作者: </span><span class="post-copyright-info"><a href="https://foreveryolo.github.io">ForeverYolo</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta">文章链接: </span><span class="post-copyright-info"><a href="https://foreveryolo.github.io/posts/51296/">https://foreveryolo.github.io/posts/51296/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta">版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来自 <a href="https://foreveryolo.github.io" target="_blank">ForeverYolo的博客</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/Diffusion/">Diffusion</a><a class="post-meta__tags" href="/tags/Transformer/">Transformer</a></div><div class="post_share"><div class="social-share" data-image="https://img.foreveryolo.top/blog/posts/aaDwadgf.jpg" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><div class="next-post pull-full"><a href="/posts/20335/" title="量化基础知识"><img class="cover" src="https://img.foreveryolo.top/blog/covers/9962026.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of next post"><div class="pagination-info"><div class="label">下一篇</div><div class="next_info">量化基础知识</div></div></a></div></nav></div><div class="aside-content" id="aside-content"><div class="card-widget card-info"><div class="is-center"><div class="avatar-img"><img src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info__name">ForeverYolo</div><div class="author-info__description">这是ForeverYolo的博客网站</div></div><div class="card-info-data site-data is-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">74</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">34</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">12</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/ForeverYolo/"><i class="fab fa-github"></i><span>Follow Me</span></a><div class="card-info-social-icons is-center"><a class="social-icon" href="https://github.com/ForeverYolo/" target="_blank" title=""><i class="fab fa-github"></i></a><a class="social-icon" href="tencent://message/?uin=2572131118&amp;Site=Sambow&amp;Menu=yes" target="_blank" title="QQ"><i class="iconfont icon-QQ"></i></a><a class="social-icon" href="mailto:2572131118@qq.com" target="_blank" title="Email"><i class="fas fa-envelope"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">北大 CS 就读、记录、分享</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-1"><a class="toc-link" href="#%E5%AE%9A%E4%BD%8D"><span class="toc-number">1.</span> <span class="toc-text">定位</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#Image-DiT"><span class="toc-number">2.</span> <span class="toc-text">Image DiT</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E6%9E%B6%E6%9E%84%E6%80%BB%E8%A7%88"><span class="toc-number">2.1.</span> <span class="toc-text">架构总览</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#VAE-%E5%8E%8B%E7%BC%A9"><span class="toc-number">2.2.</span> <span class="toc-text">VAE 压缩</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#Token-%E8%A1%A8%E7%A4%BA"><span class="toc-number">2.3.</span> <span class="toc-text">Token 表示</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#Condition-Embedding"><span class="toc-number">2.4.</span> <span class="toc-text">Condition Embedding</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#Adaptive-Layer-Normalization"><span class="toc-number">2.5.</span> <span class="toc-text">Adaptive Layer Normalization</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E8%BE%93%E5%87%BA%E5%B1%82"><span class="toc-number">2.6.</span> <span class="toc-text">输出层</span></a></li></ol></li><li class="toc-item toc-level-1"><a class="toc-link" href="#Video-DiT"><span class="toc-number">3.</span> <span class="toc-text">Video DiT</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E6%9E%B6%E6%9E%84%E6%80%BB%E8%A7%88-1"><span class="toc-number">3.1.</span> <span class="toc-text">架构总览</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#3D-VAE%EF%BC%9A%E6%97%B6%E7%A9%BA%E5%8E%8B%E7%BC%A9"><span class="toc-number">3.2.</span> <span class="toc-text">3D VAE：时空压缩</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#3D-Patchify"><span class="toc-number">3.3.</span> <span class="toc-text">3D Patchify</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E6%97%B6%E7%A9%BA-Attention"><span class="toc-number">3.4.</span> <span class="toc-text">时空 Attention</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#Full-Spatio-Temporal-Attention"><span class="toc-number">3.4.1.</span> <span class="toc-text">Full Spatio-Temporal Attention</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#Factorized-Spatial-Temporal-Attention"><span class="toc-number">3.4.2.</span> <span class="toc-text">Factorized Spatial-Temporal Attention</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%88%86%E6%9E%90"><span class="toc-number">3.4.3.</span> <span class="toc-text">分析</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#Cross-Attention"><span class="toc-number">3.5.</span> <span class="toc-text">Cross-Attention</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E6%8E%A8%E7%90%86%E6%80%A7%E8%83%BD%E5%88%86%E6%9E%90"><span class="toc-number">3.6.</span> <span class="toc-text">推理性能分析</span></a></li></ol></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/posts/51296/" title="DiT 架构介绍"><img src="https://img.foreveryolo.top/blog/posts/aaDwadgf.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="DiT 架构介绍"/></a><div class="content"><a class="title" href="/posts/51296/" title="DiT 架构介绍">DiT 架构介绍</a><time datetime="2026-11-25T10:17:11.000Z" title="发表于 2026-11-25 18:17:11">2026-11-25</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/20335/" title="量化基础知识"><img src="https://img.foreveryolo.top/blog/covers/9962026.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="量化基础知识"/></a><div class="content"><a class="title" href="/posts/20335/" title="量化基础知识">量化基础知识</a><time datetime="2026-11-03T14:15:43.000Z" title="发表于 2026-11-03 22:15:43">2026-11-03</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/28924/" title="PagedAttention &amp; vLLM 源码学习"><img src="https://img.foreveryolo.top/blog/covers/40deed.jpeg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="PagedAttention &amp; vLLM 源码学习"/></a><div class="content"><a class="title" href="/posts/28924/" title="PagedAttention &amp; vLLM 源码学习">PagedAttention &amp; vLLM 源码学习</a><time datetime="2026-10-25T14:03:38.000Z" title="发表于 2026-10-25 22:03:38">2026-10-25</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/45980/" title="LLM 推理基础概念"><img src="https://img.foreveryolo.top/blog/covers/2727355.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="LLM 推理基础概念"/></a><div class="content"><a class="title" href="/posts/45980/" title="LLM 推理基础概念">LLM 推理基础概念</a><time datetime="2026-10-23T09:30:15.000Z" title="发表于 2026-10-23 17:30:15">2026-10-23</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/38081/" title="Knowledge Graph Guided Retrieval Augmented Generation 论文阅读"><img src="https://img.foreveryolo.top/blog/covers/peCA6xA.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Knowledge Graph Guided Retrieval Augmented Generation 论文阅读"/></a><div class="content"><a class="title" href="/posts/38081/" title="Knowledge Graph Guided Retrieval Augmented Generation 论文阅读">Knowledge Graph Guided Retrieval Augmented Generation 论文阅读</a><time datetime="2026-03-05T13:58:27.000Z" title="发表于 2026-03-05 21:58:27">2026-03-05</time></div></div></div></div></div></div></main><footer id="footer"><div id="footer-wrap"><div class="copyright">&copy;2020 - 2026 By ForeverYolo</div><div class="framework-info"><span>框架 </span><a target="_blank" rel="noopener" href="https://hexo.io">Hexo</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly</a></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="浅色和深色模式转换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside_config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><span id="loading-status"></span><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="is-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据库加载中</span></div><div class="search-wrap"><div id="local-search-input"><div class="local-search-box"><input class="local-search-box--input" placeholder="搜索文章" type="text"/></div></div><hr/><div id="local-search-results"></div></div></div><div id="search-mask"></div></div><div><script src="/js/utils.js"></script><script src="/js/main.js"></script><script src="https://cdn.jsdelivr.net/npm/@fancyapps/ui/dist/fancybox.umd.min.js"></script><script src="/js/search/local-search.js"></script><div class="js-pjax"><script>if (!window.MathJax) {
+  window.MathJax = {
+    tex: {
+      inlineMath: [ ['$','$'], ["\\(","\\)"]],
+      tags: 'ams'
+    },
+    chtml: {
+      scale: 1.1
+    },
+    options: {
+      renderActions: {
+        findScript: [10, doc => {
+          for (const node of document.querySelectorAll('script[type^="math/tex"]')) {
+            const display = !!node.type.match(/; *mode=display/)
+            const math = new doc.options.MathItem(node.textContent, doc.inputJax[0], display)
+            const text = document.createTextNode('')
+            node.parentNode.replaceChild(text, node)
+            math.start = {node: text, delim: '', n: 0}
+            math.end = {node: text, delim: '', n: 0}
+            doc.math.push(math)
+          }
+        }, ''],
+        insertScript: [200, () => {
+          document.querySelectorAll('mjx-container').forEach(node => {
+            if (node.hasAttribute('display')) {
+              btf.wrap(node, 'div', { class: 'mathjax-overflow' })
+            } else {
+              btf.wrap(node, 'span', { class: 'mathjax-overflow' })
+            }
+          });
+        }, '', false]
+      }
+    }
+  }
+  
+  const script = document.createElement('script')
+  script.src = 'https://cdn.jsdelivr.net/npm/mathjax/es5/tex-mml-chtml.min.js'
+  script.id = 'MathJax-script'
+  script.async = true
+  document.head.appendChild(script)
+} else {
+  MathJax.startup.document.state(0)
+  MathJax.texReset()
+  MathJax.typeset()
+}</script></div><script src="/js/jquery.js"></script><script src="/js/foot.js"></script><canvas class="fireworks" mobile="true"></canvas><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/dist/fireworks.min.js"></script><script defer="defer" id="fluttering_ribbon" mobile="true" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/dist/canvas-fluttering-ribbon.min.js"></script><script id="canvas_nest" defer="defer" color="0,0,255" opacity="0.8" zIndex="-1" count="150" mobile="true" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/dist/canvas-nest.min.js"></script><script id="click-show-text" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/dist/click-show-text.min.js" data-mobile="true" data-text="青青子衿，悠悠我心。,纵我不往，子宁不嗣音？,青青子佩，悠悠我思。,纵我不往，子宁不来？,挑兮达兮，在城阙兮。,一日不见，如三月兮。,野有蔓草，零露漙兮。,有美一人，清扬婉兮。,邂逅相遇，适我愿兮。,野有蔓草，零露瀼瀼。,有美一人，婉如清扬。,邂逅相遇，与子偕臧。,没啦！别点啦!要循环啦!" data-fontsize="20px" data-random="false" async="async"></script><script async data-pjax src="//busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js"></script></div></body></html>
