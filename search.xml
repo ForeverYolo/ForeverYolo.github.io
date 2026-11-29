@@ -4,6 +4,60 @@
   
     
     <entry>
+      <title>Ulysses 与 Ring Attention</title>
+      <link href="/posts/35842/"/>
+      <url>/posts/35842/</url>
+      
+        <content type="html"><![CDATA[<p>本节介绍分布式推理优化中 —— Sequence Parallelism 的两种方法：Ulysses 和 Ring Attention。</p><ul><li>Ulysses：通过 All-to-All 通信，将序列维度的切分转换为 Attention Head 维度的切分。</li><li>Ring Attention：始终保持序列维度的切分，通过环形通信让每张 GPU 依次获得其他 GPU 的 KV。</li></ul><h1 id="技术产生的原因"><a href="#技术产生的原因" class="headerlink" title="技术产生的原因"></a>技术产生的原因</h1><p>假设一个 Attention 层：</p>$$Q,K,V \in {R^{S \times H \times D}}$$<p>其中：</p><ul><li>$(S=8192)$：序列长度。</li><li>$(H=32)$：Attention Head 数量。</li><li>$(D=128)$：每个 Head 的维度。</li><li>GPU 数量为 4。</li></ul><p>最直观的序列并行方式，就是沿着序列维度进行切分，每张 GPU 负责 2048 个 Token。</p><p><img src="SP示意.png" alt="SP示意"></p><p>这样的划分对于 FFN、RMSNorm、QKV Projection 等逐 Token 操作来说完全没有问题，但对于 Attention 的计算不行： 一个 token 要访问其他 token 的 key 和 value，其他 token 的 KV 就可能出现在别的卡中。</p><p>如何在不让每张 GPU 都完整保存全部 QKV 的情况下，计算全局 Attention？</p><p>这就是 Ulysses 和 Ring Attention 要做的事情。</p><h1 id="Ulysses"><a href="#Ulysses" class="headerlink" title="Ulysses"></a>Ulysses</h1><h2 id="算法"><a href="#算法" class="headerlink" title="算法"></a>算法</h2><p>关键洞察：不同 Attention Head 之间的 Attention 计算是相互独立的。</p><p>既然沿 Sequence 维度切分后无法独立计算 Attention，那我们就在计算 Attention 之前，临时转换成沿 Head 维度切分。</p><p>其步骤如下：</p><ol><li>局部计算 QKV： 每张 GPU 对自己负责的 2048 个 Token 进行 QKV Projection，此时每张 GPU 上：</li></ol>$${Q_i},{K_i},{V_i} \in {R^{2048 \times 32 \times 128}}$$<ol><li>All-to-All 通信：</li></ol><p>将每张 GPU 上的 32 个 Head 分为 4 组，每组 8 个 Head，然后进行 All-to-All 通信。</p><p><img src="Ulysses.png" alt="Ulysses"></p><p>通信完成后，每张卡上都分到部分注意力头和完整序列的 KV。</p><ol><li>独立计算 Attention：</li></ol><p>现在每张 GPU 都拥有自己负责的 8 个 Head 的完整序列，因此可以直接调用 Attention，不需要再进行任何跨卡通信。</p><ol><li>再次 All-to-All：</li></ol><p>因为后续的 Output Projection、FFN、Residual 等操作还需要沿 Sequence 维度切分，所以再进行一次反向 All-to-All，至此，每张 GPU 又重新拥有自己负责的 2048 个 Token 的全部 Head。</p><h1 id="缺点"><a href="#缺点" class="headerlink" title="缺点"></a>缺点</h1><p>并行度受到 Attention Head 数量的限制，和 EP 类似，如果卡多头少，可能出现复制 / 饥饿的情况。</p><h1 id="Ring-Attention"><a href="#Ring-Attention" class="headerlink" title="Ring Attention"></a>Ring Attention</h1><h2 id="算法-1"><a href="#算法-1" class="headerlink" title="算法"></a>算法</h2><p>不改变数据的切分维度，每张 GPU 始终负责自己的 Token 和全部 Head，但是 GPU 之间会不断传递 KV。</p><ol><li>初始化：先进行自己负责序列的 Q\K\V 映射。</li></ol><div class="table-container"><table><thead><tr><th>GPU</th><th>Query</th><th>Key</th><th>Value</th></tr></thead><tbody><tr><td>GPU 0</td><td>$Q_0$</td><td>$K_0$</td><td>$V_0$</td></tr><tr><td>GPU 1</td><td>$Q_1$</td><td>$K_1$</td><td>$V_1$</td></tr><tr><td>GPU 2</td><td>$Q_2$</td><td>$K_2$</td><td>$V_2$</td></tr><tr><td>GPU 3</td><td>$Q_3$</td><td>$K_3$</td><td>$V_3$</td></tr></tbody></table></div><ol><li>环形传递 KV<br>将所有 GPU 组织成一个逻辑上的环，每一轮算一块 KV 和自己 Q 的 Attention 分数。<br><img src="Ring-Attention.png" alt="Ring-Attention"></li></ol><p>以 GPU 0 为例：</p><div class="table-container"><table><thead><tr><th>计算轮次</th><th>当前 Query</th><th>收到的 KV</th><th>执行计算</th></tr></thead><tbody><tr><td>第 1 轮</td><td>$Q_0$</td><td>$K_0,V_0$</td><td>$Q_0K_0^\top$</td></tr><tr><td>第 2 轮</td><td>$Q_0$</td><td>$K_3,V_3$</td><td>$Q_0K_3^\top$</td></tr><tr><td>第 3 轮</td><td>$Q_0$</td><td>$K_2,V_2$</td><td>$Q_0K_2^\top$</td></tr><tr><td>第 4 轮</td><td>$Q_0$</td><td>$K_1,V_1$</td><td>$Q_0K_1^\top$</td></tr></tbody></table></div><p>经过 4 轮计算、3 轮 KV 传递，每张 GPU 都处理了完整序列的 KV。</p><ol><li>合并不同轮次的 Attention</li></ol><p>这个就利用了 FlashAttention 用到的技术，Online Softmax。</p><p>对于某一个 Query，维护三个状态：</p><ul><li>$m$：目前处理过的 Attention Score 最大值。</li><li>$l$：目前处理过的指数和（Softmax 分母）。</li><li>$u$：目前处理过的未归一化加权 Value。</li></ul><p>收到新的 KV 块时，计算：</p>$${s_j} = {{qK_j^ \top } \over {\sqrt D }}$$<p>更新最大值：</p>$$m' = \max (m,\max ({s_j}))$$<p>更新分母：</p>$$l' = {e^{m - m'}}l + \sum\limits_k {{e^{{s_{j,k}} - m'}}} $$<p>更新加权 Value：</p>$$u' = {e^{m - m'}}u + \sum\limits_k {{e^{{s_{j,k}} - m'}}} {v_{j,k}}$$<ol><li>计算与通信重叠</li></ol><p>Ring Attention 还有一个很重要的优化点。当 GPU 正在计算当前 KV Block 的 Attention 时，可以同时：</p><ul><li>将当前 KV Block 发送给下一张 GPU。</li><li>从上一张 GPU 接收下一轮需要的 KV Block。</li></ul><p>这种重叠机制可以将大部分通信延迟隐藏在计算过程中。</p><h1 id="通信开销"><a href="#通信开销" class="headerlink" title="通信开销"></a>通信开销</h1><p>假设</p><ol><li>S = Sequence Length</li><li>H = Head Num</li><li>D = Head Dim</li><li>P = GPU Num</li></ol><p>假设 Q\K\V head 相同，则一个完整的 Q\K\V 张量大小为 $N = SHD$</p><h2 id="Ulysses-1"><a href="#Ulysses-1" class="headerlink" title="Ulysses"></a>Ulysses</h2><p>第一次 All-to-All：</p><ol><li>每张卡上的 Q\K\V 张量大小: $N_i=N/P$</li><li>每张卡要发送的数据占比： $P - 1 / P$</li><li>每张卡总发送量：$${V_1} = 3{N \over P}{{P - 1} \over P}$$</li></ol><p>第二次 All-to-All：</p><p>类似地，但只需要发送一个结果矩阵即可，所以每张卡总发送量：</p>$$V_2=\frac NP\frac{P-1}{P}$$<p>因此：</p>$${V_{{\rm{Ulysses}}}} = {{4N(P - 1)} \over {{P^2}}}$$<h2 id="Ring-Attention-1"><a href="#Ring-Attention-1" class="headerlink" title="Ring-Attention"></a>Ring-Attention</h2><ol><li>每张卡上的 Q\K\V 张量大小: $N_i=N/P$</li><li>每张卡要发送的数据轮数： $P - 1$</li><li>每张卡总发送量：</li></ol>$${V_{{\rm{Ring}}}} = {{2N(P - 1)} \over P}$$<h2 id="对比"><a href="#对比" class="headerlink" title="对比"></a>对比</h2>$${{{V_{{\rm{Ring}}}}} \over {{V_{{\rm{Ulysses}}}}}} = {P \over 2}$$<p>可见，在卡越来越多时，Ulysses 对 Ring Attention 的通信开销优势越来越大。</p>]]></content>
+      
+      
+      <categories>
+          
+          <category> AI infra </category>
+          
+      </categories>
+      
+      
+        <tags>
+            
+            <tag> 推理 </tag>
+            
+            <tag> Diffusion </tag>
+            
+        </tags>
+      
+    </entry>
+    
+    
+    
+    <entry>
+      <title>TeaCache 原理介绍</title>
+      <link href="/posts/18567/"/>
+      <url>/posts/18567/</url>
+      
+        <content type="html"><![CDATA[<p>这节来探讨 Diffusion Transformer（DiT）里面一个非常重要的推理优化 —— TeaCache（Timestep Embedding Aware Cache），跨时间步缓存加速技术。</p><h1 id="Diffusion-Cache"><a href="#Diffusion-Cache" class="headerlink" title="Diffusion Cache"></a>Diffusion Cache</h1><p>以 Flow Matching + DiT 为例，推理时使用 Euler 方法：</p>$${x_{t + \Delta t}} = {x_t} + \Delta t \cdot {v_\theta }({x_t},t,c)$$<p>其中：</p><ul><li>$x_t$：当前时间步的 latent。</li><li>$t$：当前时间步。</li><li>$c$：文本条件。</li><li>$v_\theta$：DiT 预测的速度场。</li></ul><p>假设一共执行 50 个去噪步，那么需要执行 50 次 DiT Forward。</p><p>但是，相邻时间步的 latent 通常不会发生剧烈变化：</p>$${x_t} \approx {x_{t + \Delta t}}$$<p>对应的模型中间特征也可能高度相似。</p><p><img src="复用示例.png" alt="复用示例"></p><p>这就为复用留下了操作空间，假如两次计算的 latent 近似、中间的特征也很近似，那是不是就可以跳过几步的 DiT Forward？</p><p>这就是 TeaCache 的核心思想：</p><p><strong>相邻去噪时间步的 DiT 计算结果可能非常相似，因此没有必要每一步都完整执行 Transformer。</strong></p><h1 id="TeaCache-缓存目标"><a href="#TeaCache-缓存目标" class="headerlink" title="TeaCache 缓存目标"></a>TeaCache 缓存目标</h1><p>假设 DiT 有 40 个 Transformer Blocks，其计算过程为：</p>$$h_t^{(0)} = {\mathop{\rm PatchEmbed}\nolimits} ({x_t})$$$$h_t^{(1)} = {{\mathop{\rm Block}\nolimits} _1}(h_t^{(0)},t,c)$$$$...$$$$h_t^{(40)} = {{\mathop{\rm Block}\nolimits} _{40}}(h_t^{(39)},t,c)$$<p>最后经过 Output Head，得到预测的速度或者噪声。</p><p>TeaCache 在典型实现中，并不是直接缓存 $(h_t^{(40)})$ ，而是缓存整个 Transformer Block Stack 的残差， ${R_t} = h_t^{(40)} - h_t^{(0)}$</p><p>在下一步的 $t’$ 计算中，如果 ${R_{t’}} \approx {R_t}$，就让 $h_{t’}^{(40)} \approx h_{t’}^{(0)} + {R_t}$</p><p>这样就可以跳过全部 40 个 Transformer Blocks 的计算。</p><blockquote><p><strong>为什么要缓存残差？</strong></p><p>假设上一时间步： $h_1^{{\rm{out}}} = h_1^{{\rm{in}}} + {R_1}$</p><p>下一时间步：$h_2^{{\rm{out}}} = h_2^{{\rm{in}}} + {R_2}$</p><p>如果复用的是输出：$\hat h_2^{{\rm{out}}} = h_1^{{\rm{in}}} + {R_1}$</p><p>如果复用的是残差：$\hat h_2^{{\rm{out}}} = h_2^{{\rm{in}}} + {R_1}$</p><p>后者至少保留了当前时间步输入的变化，对应的近似误差为：</p><script type="math/tex; mode=display">{E_{{\rm{output}}}} = (h_2^{{\rm{in}}} - h_1^{{\rm{in}}}) + ({R_2} - {R_1})</script><script type="math/tex; mode=display">{E_{{\rm{residual}}}} = {R_2} - {R_1}</script></blockquote><h1 id="什么时候使用-Cache"><a href="#什么时候使用-Cache" class="headerlink" title="什么时候使用 Cache?"></a>什么时候使用 Cache?</h1><p>假设我们拥有第 9 步计算得到的残差，如果知道第 10 步的残差，${R_{10}} - {R_9}$ 很小，就可以放心复用。</p><p>可既然我们已经计算出了第 10 步的残差，那还为什么要复用呢？</p><p>因此，我们需要找到一个指标：</p><ul><li>计算开销非常小</li><li>在执行 Transformer 之前就能获得</li><li>能够反映 Transformer 输出变化程度</li></ul><h2 id="思路一：比较-Latent"><a href="#思路一：比较-Latent" class="headerlink" title="思路一：比较 Latent"></a>思路一：比较 Latent</h2><p>最直观的想法是比较模型的输入:</p>$${d_t} = {{{x_t} - {x_{t - 1}}{_1}} \over {{x_{t - 1}}{_1}}}$$<p>如果输入变化很小，就认为输出变化很小，但 DiT 不是一个普通的 Transformer，其输出同时受到时间步 t，文字嵌入 c 的变化。</p><p>而在相邻步之间，时间步 t 发生改变，c 基本不变。</p><p>所以两个时间步的 latent 非常相似，也不代表 DiT 的输出就一定相似，因为 timestep 本身发生了变化。</p><h2 id="思路二：比较-AdaNorm-后的输出"><a href="#思路二：比较-AdaNorm-后的输出" class="headerlink" title="思路二：比较 AdaNorm 后的输出"></a>思路二：比较 AdaNorm 后的输出</h2><p>考虑时间步信息的注入点：AdaNorm，首先回忆上一节说过的 AdaNorm。</p><p>在 DiT 中，首先将时间步 t 转换为时间步的 Embedding：</p>$${e_t} = {\mathop{\rm TimeEmbed}\nolimits} (t)$$<p>然后通过 MLP 生成调制参数：</p>$$({\gamma _t},{\beta _t}) = {\mathop{\rm MLP}\nolimits} ({e_t})$$<p>随后对输入进行 Adaptive Layer Normalization：</p>$${m_t} = (1 + {\gamma _t}) \odot {\mathop{\rm LayerNorm}\nolimits} ({h_t}) + {\beta _t}$$<p>TeaCache 发现，使用这种经过 timestep 调制后的输入来衡量变化，比直接使用原始 latent 更有代表性。</p><p>因为它同时包含了两个变化因素：$ h_t + e_t $ （输入变化和时间步变化）</p><p>且计算它只需要执行 Embedding、Norm 和少量调制操作，不需要执行昂贵的 Attention 和 FFN。</p><p>因此我们可以比较相邻时间步的 $m_t$ 来衡量残差输出的变化。</p>$${d_i} = {{{m_i} - {m_{i - 1}}{_1}} \over {{m_{i - 1}}{_1}}}$$<h2 id="多项式拟合"><a href="#多项式拟合" class="headerlink" title="多项式拟合"></a>多项式拟合</h2><p>其实想到思路二之后，就已经可以想到一个很简单的 Cache 拟合，例如当 $d_i$ 小于某个阈值就使用 Cache。</p><p>但 TeaCache 发现，虽然调制输入的变化与模型输出变化具有相关性，二者的数值尺度却不一定相同。</p><p>假设我们将模型输出的真实变化定义为：</p>$${D_i} = {{{O_i} - {O_{i - 1}}{_1}} \over {{O_{i - 1}}{_1}}}$$<p>那么存在一个近似映射 ${D_i} \approx f({d_i})$，TeaCache 使用多项式拟合来建立这一映射。</p><p><img src="Dd关系.png" alt="Dd关系"></p><p>那么这个多项式如何建立？就像量化一样，先跑一个离线 Calibration，即选取少量样本，正常进行完整的 Diffusion 推理，然后在每个时间步记录 $\Delta d$ 和 $\Delta D$，随后进行多项式拟合。</p><p>在线推理时直接用这个多项式。</p><h2 id="变化量累计"><a href="#变化量累计" class="headerlink" title="变化量累计"></a>变化量累计</h2><p>假如我们只是规定，只要相邻时间步的变化小于 0.1，就使用缓存。就会出现一种情况，每一步相对于前一步的变化都小于 0.1，所以我们一直使用 Cache，但实际上 10 步之后，总的变化量已经大于 1，即第 10 步相对于我们复用的第 0 步 Cache 已经产生了很大的变化。</p><p>因此 TeaCache 维护了一个累积变化量：</p>$${A_i} = {A_{i - 1}} + f({d_i})$$<p>假设最近一次完整计算发生在第 k 步，则：</p>$${A_i} = \sum\limits_{j = k + 1}^i f ({d_j})$$<p>然后设置阈值 $\delta$</p>$$\left\{ {\matrix{   {{A_i} < \delta } \hfill & {{\rm{Cache}}} \hfill  \cr    {{A_i} \ge \delta } \hfill & {D{\rm{rop}}} \hfill  \cr  } } \right.$$<p><img src="累加Cache.png" alt="累加Cache"></p><h1 id="最后思考"><a href="#最后思考" class="headerlink" title="最后思考"></a>最后思考</h1><p>其实我在看论文的时候，有一点思考：<strong>缓存的对象和用于判断缓存是否有效的对象，并不完全一致。</strong></p><p>我们拟合的是模型输出的变化，复用的却是残差的缓存。</p><p>虽然模型输出包含了残差，因而可以间接体现残差的变化趋势，但毕竟输出里面还有一项输入，残差的变化完全可以由输入抵消，进而让输出看上去无变化。</p><p>论文对此没有解释，所以 TeaCache 的多项式拟合本质上是一种经验性的启发式策略，或许可以尝试直接拟合残差的变化，我认为这样更直接，可能更有效。</p><p>当然，这只是我的一点浅见，有别的想法欢迎讨论！</p>]]></content>
+      
+      
+      <categories>
+          
+          <category> AI infra </category>
+          
+      </categories>
+      
+      
+        <tags>
+            
+            <tag> 推理 </tag>
+            
+            <tag> Diffusion </tag>
+            
+        </tags>
+      
+    </entry>
+    
+    
+    
+    <entry>
       <title>DiT 架构介绍</title>
       <link href="/posts/51296/"/>
       <url>/posts/51296/</url>
