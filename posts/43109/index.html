@@ -1,0 +1,260 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>SAM 端侧模型推理优化 | ForeverYolo的博客</title><meta name="author" content="ForeverYolo"><meta name="copyright" content="ForeverYolo"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="在 Robonix 的 Scene 感知链路中，YOLO-World 负责目标检测，MobileSAM 根据检测框生成物体掩码。 这篇记录 SAM 解码器的一项计算图改写：在保留 FP32 逐框解码的前提下，将内部 MLP 的单行输入扩展为双行，通过等价计算规避 TensorRT 10.3 已知的连续 GEMV 精度问题，并补齐模型输出的数值门禁。 SAM 模型介绍输入与输出SAM 是提示驱动的分">
+<meta property="og:type" content="article">
+<meta property="og:title" content="SAM 端侧模型推理优化">
+<meta property="og:url" content="https://foreveryolo.github.io/posts/43109/index.html">
+<meta property="og:site_name" content="ForeverYolo的博客">
+<meta property="og:description" content="在 Robonix 的 Scene 感知链路中，YOLO-World 负责目标检测，MobileSAM 根据检测框生成物体掩码。 这篇记录 SAM 解码器的一项计算图改写：在保留 FP32 逐框解码的前提下，将内部 MLP 的单行输入扩展为双行，通过等价计算规避 TensorRT 10.3 已知的连续 GEMV 精度问题，并补齐模型输出的数值门禁。 SAM 模型介绍输入与输出SAM 是提示驱动的分">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://img.foreveryolo.top/blog/theme/fasdaqwec.jpg">
+<meta property="article:published_time" content="2026-10-16T12:00:00.000Z">
+<meta property="article:modified_time" content="2026-11-30T15:16:08.598Z">
+<meta property="article:author" content="ForeverYolo">
+<meta property="article:tag" content="推理">
+<meta property="article:tag" content="TensorRT">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://img.foreveryolo.top/blog/theme/fasdaqwec.jpg"><link rel="shortcut icon" href="/img/favicon.png"><link rel="canonical" href="https://foreveryolo.github.io/posts/43109/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//busuanzi.ibruce.info"/><meta name="baidu-site-verification" content="3cb4bb475c7dde65b56ca90f7afdabed"/><link rel="stylesheet" href="/css/index.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free/css/all.min.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fancyapps/ui/dist/fancybox.min.css" media="print" onload="this.media='all'"><script>const GLOBAL_CONFIG = { 
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.xml","preload":false,"languages":{"hits_empty":"找不到您查询的内容：${query}"}},
+  translate: undefined,
+  noticeOutdate: undefined,
+  highlight: {"plugin":"highlighjs","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":false},
+  copy: {
+    success: '复制成功',
+    error: '复制错误',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  date_suffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'fancybox',
+  Snackbar: undefined,
+  source: {
+    justifiedGallery: {
+      js: 'https://cdn.jsdelivr.net/npm/flickr-justified-gallery/dist/fjGallery.min.js',
+      css: 'https://cdn.jsdelivr.net/npm/flickr-justified-gallery/dist/fjGallery.min.css'
+    }
+  },
+  isPhotoFigcaption: false,
+  islazyload: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: false,
+  }
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'SAM 端侧模型推理优化',
+  isPost: true,
+  isHome: false,
+  isHighlightShrink: false,
+  isToc: true,
+  postUpdate: '2026-11-30 23:16:08'
+}</script><noscript><style type="text/css">
+  #nav {
+    opacity: 1
+  }
+  .justified-gallery img {
+    opacity: 1
+  }
+
+  #recent-posts time,
+  #post-meta time {
+    display: inline !important
+  }
+</style></noscript><script>(win=>{
+    win.saveToLocal = {
+      set: function setWithExpiry(key, value, ttl) {
+        if (ttl === 0) return
+        const now = new Date()
+        const expiryDay = ttl * 86400000
+        const item = {
+          value: value,
+          expiry: now.getTime() + expiryDay,
+        }
+        localStorage.setItem(key, JSON.stringify(item))
+      },
+
+      get: function getWithExpiry(key) {
+        const itemStr = localStorage.getItem(key)
+
+        if (!itemStr) {
+          return undefined
+        }
+        const item = JSON.parse(itemStr)
+        const now = new Date()
+
+        if (now.getTime() > item.expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return item.value
+      }
+    }
+  
+    win.getScript = url => new Promise((resolve, reject) => {
+      const script = document.createElement('script')
+      script.src = url
+      script.async = true
+      script.onerror = reject
+      script.onload = script.onreadystatechange = function() {
+        const loadState = this.readyState
+        if (loadState && loadState !== 'loaded' && loadState !== 'complete') return
+        script.onload = script.onreadystatechange = null
+        resolve()
+      }
+      document.head.appendChild(script)
+    })
+  
+      win.activateDarkMode = function () {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0d0d0d')
+        }
+      }
+      win.activateLightMode = function () {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#ffffff')
+        }
+      }
+      const t = saveToLocal.get('theme')
+    
+          if (t === 'dark') activateDarkMode()
+          else if (t === 'light') activateLightMode()
+        
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        if (asideStatus === 'hide') {
+          document.documentElement.classList.add('hide-aside')
+        } else {
+          document.documentElement.classList.remove('hide-aside')
+        }
+      }
+    
+    const detectApple = () => {
+      if(/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)){
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+    })(window)</script><link rel="stylesheet" href="/css/iconfont.css"><link rel="stylesheet" href="/css/myStyle.css"><link rel="stylesheet" href="/css/myIco.css"><link rel="stylesheet" href="/css/fontsetting.css"><script defer src="/live2d-widget-master/autoload.js"></script><!-- hexo injector head_end start -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.12.0/dist/katex.min.css">
+<!-- hexo injector head_end end --><meta name="generator" content="Hexo 6.3.0"></head><body><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img is-center"><img src="/img/avatar.jpg" onerror="onerror=null;src='/img/friend_404.gif'" alt="avatar"/></div><div class="sidebar-site-data site-data is-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">78</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">35</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">12</div></a></div><hr/><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page group" href="javascript:void(0);"><i class="fa-fw fas fa-list"></i><span> 休闲</span><i class="fas fa-chevron-down"></i></a><ul class="menus_item_child"><li><a class="site-page child" href="/music/"><i class="fa-fw fas fa-music"></i><span> 音乐</span></a></li><li><a class="site-page child" href="/books/"><i class="fa-fw fas fa-video"></i><span> 书籍</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/link/"><i class="fa-fw fas fa-link"></i><span> Link</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-heart"></i><span> 关于</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url('https://img.foreveryolo.top/blog/theme/fasdaqwec.jpg')"><nav id="nav"><span id="blog-info"><a href="/" title="ForeverYolo的博客"><span class="site-name">ForeverYolo的博客</span></a></span><div id="menus"><div id="search-button"><a class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 时间线</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page group" href="javascript:void(0);"><i class="fa-fw fas fa-list"></i><span> 休闲</span><i class="fas fa-chevron-down"></i></a><ul class="menus_item_child"><li><a class="site-page child" href="/music/"><i class="fa-fw fas fa-music"></i><span> 音乐</span></a></li><li><a class="site-page child" href="/books/"><i class="fa-fw fas fa-video"></i><span> 书籍</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/link/"><i class="fa-fw fas fa-link"></i><span> Link</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-heart"></i><span> 关于</span></a></div></div><div id="toggle-menu"><a class="site-page"><i class="fas fa-bars fa-fw"></i></a></div></div></nav><div id="post-info"><h1 class="post-title">SAM 端侧模型推理优化</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-10-16T12:00:00.000Z" title="发表于 2026-10-16 20:00:00">2026-10-16</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-11-30T15:16:08.598Z" title="更新于 2026-11-30 23:16:08">2026-11-30</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/AI-infra/">AI infra</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">字数总计:</span><span class="word-count">2.2k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>8分钟</span></span><span class="post-meta-separator">|</span><span class="post-meta-pv-cv" id="" data-flag-title="SAM 端侧模型推理优化"><i class="far fa-eye fa-fw post-meta-icon"></i><span class="post-meta-label">阅读量:</span><span id="busuanzi_value_page_pv"><i class="fa-solid fa-spinner fa-spin"></i></span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="post-content" id="article-container"><p>在 Robonix 的 Scene 感知链路中，YOLO-World 负责目标检测，MobileSAM 根据检测框生成物体掩码。</p>
+<p>这篇记录 SAM 解码器的一项计算图改写：在保留 FP32 逐框解码的前提下，将内部 MLP 的单行输入扩展为双行，通过等价计算规避 TensorRT 10.3 已知的连续 GEMV 精度问题，并补齐模型输出的数值门禁。</p>
+<h1 id="SAM-模型介绍"><a href="#SAM-模型介绍" class="headerlink" title="SAM 模型介绍"></a>SAM 模型介绍</h1><h2 id="输入与输出"><a href="#输入与输出" class="headerlink" title="输入与输出"></a>输入与输出</h2><p>SAM 是提示驱动的分割模型。它可以根据点、框等提示确定需要分割的目标，不要求输入物体类别。在我们的链路中，使用的是框提示：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">RGB 图片</span><br><span class="line">   ├── YOLO-World ── 物体类别、检测框</span><br><span class="line">   │                            │</span><br><span class="line">   └──────── MobileSAM ←────────┘</span><br><span class="line">                  │</span><br><span class="line">                  └── 物体 mask、质量预测分数</span><br></pre></td></tr></table></figure>
+<p>例如，YOLO-World 给出 cup 类别和杯子的矩形框。SAM 接收图片与这个框，预测对应物体的像素轮廓，程序再将类别与 mask 关联起来。</p>
+<p>框是目标提示，不是简单裁剪规则。SAM 会利用图像特征区分物体与背景，结果也不保证严格限制在矩形框内。</p>
+<h2 id="模型结构"><a href="#模型结构" class="headerlink" title="模型结构"></a>模型结构</h2><p><img src="MobileSam.png" alt="MobileSam"></p>
+<h3 id="Image-Encoder"><a href="#Image-Encoder" class="headerlink" title="Image Encoder"></a>Image Encoder</h3><p>图像编码器从图片提取特征。在这里使用的 MobileSAM 路径中，图片预处理为 1024×1024，编码器输出通常为：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">输入图片：(1, 3, 1024, 1024)</span><br><span class="line">图像特征：(1, 256, 64, 64)</span><br></pre></td></tr></table></figure>
+<p>同一张图片中的多个物体框可以复用这份图像特征，不需要每个框都重新运行图像编码器。</p>
+<h3 id="Prompt-Encoder"><a href="#Prompt-Encoder" class="headerlink" title="Prompt Encoder"></a>Prompt Encoder</h3><p>提示编码器将框坐标转换为模型能够使用的提示特征。框的输入格式为：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">[x_min, y_min, x_max, y_max]</span><br></pre></td></tr></table></figure>
+<p>输入前需要将框从原图坐标转换到 SAM 预处理后的坐标系。我们的导出 wrapper 将 box prompt encoder 和 mask decoder 一起导出，因此这个 ONNX 的输入仍然是图像特征和框坐标。</p>
+<h3 id="Mask-Decoder"><a href="#Mask-Decoder" class="headerlink" title="Mask Decoder"></a>Mask Decoder</h3><p>解码器通过 Transformer 结合图像特征和提示特征，再生成掩码与质量预测。</p>
+<p>其中包含两类小型 MLP：</p>
+<ol>
+<li>Mask hypernetwork MLP：将 mask token 转成一组系数，与上采样后的图像特征组合，生成 mask logits。</li>
+<li>IoU prediction MLP：从质量 token 预测每张候选 mask 的质量。</li>
+</ol>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">图像特征 + 框提示</span><br><span class="line">        ↓</span><br><span class="line">Transformer</span><br><span class="line">   ├── mask token ── 小型 MLP ── 掩码系数 ─┐</span><br><span class="line">   │                                      ├── mask logits</span><br><span class="line">   ├── 更新后的图像特征 ── 上采样 ─────────┘</span><br><span class="line">   │</span><br><span class="line">   └── quality token ── 小型 MLP ── 质量预测</span><br></pre></td></tr></table></figure>
+<h1 id="推理优化"><a href="#推理优化" class="headerlink" title="推理优化"></a>推理优化</h1><h2 id="图像编码一次，逐框解码"><a href="#图像编码一次，逐框解码" class="headerlink" title="图像编码一次，逐框解码"></a>图像编码一次，逐框解码</h2><p>原始的 MoblieSAM 可以将多个框作为一个 batch 一起解码。设框数为 K，则解码器框输入为：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">boxes：(K, 4)</span><br></pre></td></tr></table></figure>
+<p>但实测发现，动态多框 profile 对应的 TensorRT tactic 工作区开销很大：记录中每个 profiled box 约需 38 MB scratch，K_max=32 时约为 1.2 GB。</p>
+<p>对 8 GB 设备来说，这部分工作区会挤占其他模型与服务的空间。因此我保留一份图像特征，将 TensorRT decoder profile 固定为 K=1，再逐个输入框：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line">enc = self.sam_enc.run(&#123;</span><br><span class="line">    <span class="string">&quot;image&quot;</span>: sam_preprocess(</span><br><span class="line">        bgr, self.metadata[<span class="string">&quot;sam_image_size&quot;</span>]</span><br><span class="line">    )[<span class="literal">None</span>]</span><br><span class="line">&#125;)[<span class="string">&quot;image_embed&quot;</span>]</span><br><span class="line"></span><br><span class="line">boxes = sam_scale_boxes(</span><br><span class="line">    xyxy, bgr.shape[:<span class="number">2</span>], self.metadata[<span class="string">&quot;sam_image_size&quot;</span>]</span><br><span class="line">)</span><br><span class="line"></span><br><span class="line">masks = np.empty((<span class="built_in">len</span>(boxes), *bgr.shape[:<span class="number">2</span>]), dtype=<span class="built_in">bool</span>)</span><br><span class="line"><span class="keyword">for</span> i <span class="keyword">in</span> <span class="built_in">range</span>(<span class="built_in">len</span>(boxes)):</span><br><span class="line">    logits = self.sam_dec.run(&#123;</span><br><span class="line">        <span class="string">&quot;image_embeddings&quot;</span>: enc,</span><br><span class="line">        <span class="string">&quot;boxes&quot;</span>: boxes[i:i + <span class="number">1</span>],</span><br><span class="line">    &#125;)[<span class="string">&quot;masks&quot;</span>]</span><br><span class="line">    masks[i] = sam_postprocess_masks(logits, bgr.shape[:<span class="number">2</span>])[<span class="number">0</span>]</span><br></pre></td></tr></table></figure>
+<h1 id="TensorRT-GEMV-数值问题"><a href="#TensorRT-GEMV-数值问题" class="headerlink" title="TensorRT GEMV 数值问题"></a>TensorRT GEMV 数值问题</h1><h2 id="GEMV-产生的原因"><a href="#GEMV-产生的原因" class="headerlink" title="GEMV 产生的原因"></a>GEMV 产生的原因</h2><p>线性层的计算为：</p>
+
+$$Y = XW^\top + b$$
+
+<p>一般矩阵乘法可以表示为：</p>
+
+$$A \in \mathbb{R}^{M \times K},\quad B \in \mathbb{R}^{K \times N},\quad AB \in \mathbb{R}^{M \times N}$$
+
+<p>其中 M 是输入行数，K 是输入特征维度，N 是输出特征维度。当 M 或 N 为 1 时，计算具有矩阵向量乘法的形状，也就是 GEMV，一般矩阵矩阵乘法则称为 GEMM。</p>
+<p>对于单框解码，内部某个 token 特征形状为 (1,256)。Mask hypernetwork MLP 使用三层线性变换，维度为 256→256→256→32：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">第一层：(1,256) × (256,256) → (1,256)</span><br><span class="line">第二层：(1,256) × (256,256) → (1,256)</span><br><span class="line">第三层：(1,256) × (256,32)  → (1,32)</span><br></pre></td></tr></table></figure>
+<p>前两层后还有 ReLU。整个 MLP 的输入在这些线性层中始终只有一行，形成连续的矩阵向量计算。</p>
+<p>实测发现这样的计算规格，经过 TensorRT 编译后的引擎，会产生数值错误。</p>
+<h2 id="问题定位过程"><a href="#问题定位过程" class="headerlink" title="问题定位过程"></a>问题定位过程</h2><p>排查首先从相同输入的后端对照开始。将保存的图像特征和框分别送入 Torch、CPU ONNX Runtime 和 TensorRT，Torch 与 CPU ORT 的 mask logits 基本一致，ORT 对参考输出的最大绝对误差约为 1.67×10⁻⁵。但 TensorRT 10.3 的首个框只有 0.993066 的余弦相似度，最大绝对误差达到 6.148。因此先将问题范围缩小到 TensorRT 对解码图的编译或执行。</p>
+<p>为了观察内部计算，我们编写 ONNX 探针脚本，通过形状推断取得中间张量的信息，再将选中的张量加入模型输出。随后重新构建引擎，用相同输入比较 ORT 与 TensorRT 的对应中间结果：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><span class="line">inferred = onnx.shape_inference.infer_shapes(model)</span><br><span class="line">info = &#123;</span><br><span class="line">    value.name: value</span><br><span class="line">    <span class="keyword">for</span> value <span class="keyword">in</span> [</span><br><span class="line">        *inferred.graph.value_info,</span><br><span class="line">        *inferred.graph.<span class="built_in">input</span>,</span><br><span class="line">        *inferred.graph.output,</span><br><span class="line">    ]</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment"># name 为需要观察的中间张量名</span></span><br><span class="line">model.graph.output.append(info[name])</span><br></pre></td></tr></table></figure>
+<p>第一次探针重点检查框提示的坐标编码、Sin/Cos、Transformer 的 Softmax 和 LayerNorm，以及上采样中的 ConvTranspose。这些被观测结果与 ORT 接近，但最终 mask logits 仍然有约 6.148 的最大绝对误差。</p>
+<p>接着将观察点放到 Transformer 最后的输出，以及提取 mask token、quality token 的 Slice/Gather。日志中这些 MLP 输入特征的最大绝对误差约为 3.4×10⁻⁶～5.5×10⁻⁶，最终 mask logits 却仍然错误，调查范围进一步缩小到这些特征之后的计算。</p>
+<p>关键现象出现在 MLP 内部探针中：将 hypernetwork MLP 和质量 MLP 的中间结果暴露为输出后，最终 mask logits 的最大绝对误差降到了约 2.57×10⁻⁵。进一步只暴露下面两处末层 Gemm 的输入输出，误差同样恢复到约 2.96×10⁻⁵：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">/output_hypernetworks_mlps.0/layers.2/Gemm</span><br><span class="line">/iou_prediction_head/layers.2/Gemm</span><br></pre></td></tr></table></figure>
+<p>因此一定是 MLP 这里出现了问题，我们加入输出后，中间张量成为模型输出。会要求编译器保留这些值，从而可能改变融合、裁剪或执行策略。所以怀疑是不是 TensorRT 的编译优化出现问题，接下来我查了 TensorRT 的官方发布。</p>
+<h2 id="已知问题与处理方向"><a href="#已知问题与处理方向" class="headerlink" title="已知问题与处理方向"></a>已知问题与处理方向</h2><p>TensorRT 10.3 的官方发布说明列出了连续 GEMV 的已知精度问题：相邻计算模式涉及 gemmM 或 gemmN 为 1 时可能出现数值异常，建议将相关输入维度补齐到大于 1。</p>
+<p>这一问题与 SAM 单框 MLP 的计算形状相符，所以问题就是这个！因此我们的处理目标是保持原模型计算语义，同时改变这部分的执行形状，避开单行计算路径。</p>
+<p>官方依据见 <a target="_blank" rel="noopener" href="https://docs.nvidia.com/deeplearning/tensorrt/10.x.x/getting-started/release-notes-10/10.3.0.html">TensorRT 10.3.0 Release Notes 的 Known Issues</a>。</p>
+<h1 id="计算图等价改写"><a href="#计算图等价改写" class="headerlink" title="计算图等价改写"></a>计算图等价改写</h1><h2 id="保持双行输入贯穿-MLP"><a href="#保持双行输入贯穿-MLP" class="headerlink" title="保持双行输入贯穿 MLP"></a>保持双行输入贯穿 MLP</h2><p>改写集中在导出代码中的一个小函数：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@staticmethod</span></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">project</span>(<span class="params">mlp, features</span>):</span><br><span class="line">    <span class="comment"># TensorRT 10.3 miscompiles consecutive GEMV; keep two rows through the MLP.</span></span><br><span class="line">    <span class="keyword">return</span> mlp(</span><br><span class="line">        features.unsqueeze(<span class="number">1</span>).expand(-<span class="number">1</span>, <span class="number">2</span>, -<span class="number">1</span>)</span><br><span class="line">    ).mean(dim=<span class="number">1</span>)</span><br></pre></td></tr></table></figure>
+<p>其余位置都不用改，设 features 的形状为 (K,256)，逐框执行时 K=1：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line">features                         (1,256)</span><br><span class="line">    ↓ unsqueeze(1)</span><br><span class="line">                                 (1,1,256)</span><br><span class="line">    ↓ expand(-1,2,-1)</span><br><span class="line">                                 (1,2,256)</span><br><span class="line">    ↓ 完整 MLP</span><br><span class="line">                                 (1,2,D_out)</span><br><span class="line">    ↓ mean(dim=1)</span><br><span class="line">                                 (1,D_out)</span><br></pre></td></tr></table></figure>
+<p>PyTorch Linear 对最后一维执行线性变换，前面的维度表示要处理的向量。扩展后，MLP 中每层处理的是两行相同输入，而不是一行。</p>
+<p>为了不带来更多的性能开销，额外计算局限在这些小型 MLP，我们不修改其他位置的前向。</p>
+<h1 id="精度保障"><a href="#精度保障" class="headerlink" title="精度保障"></a>精度保障</h1><h2 id="先验证-Torch-wrapper，再验证-TensorRT"><a href="#先验证-Torch-wrapper，再验证-TensorRT" class="headerlink" title="先验证 Torch wrapper，再验证 TensorRT"></a>先验证 Torch wrapper，再验证 TensorRT</h2><p>验证分成两层。</p>
+<p>第一层，在 Torch 中比较改写后的 DecWrapper 与原始 SAM prompt encoder、mask decoder 的输出，确认导出 wrapper 没有改变模型语义：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line">cmp_log(</span><br><span class="line">    <span class="string">&quot;masks&quot;</span>,</span><br><span class="line">    masks_up[:, <span class="number">0</span>:<span class="number">1</span>].numpy(),</span><br><span class="line">    refs[<span class="number">0</span>][<span class="number">0</span>].numpy(),</span><br><span class="line">)</span><br><span class="line">cmp_log(</span><br><span class="line">    <span class="string">&quot;iou&quot;</span>,</span><br><span class="line">    iou_up.numpy(),</span><br><span class="line">    refs[<span class="number">0</span>][<span class="number">1</span>].numpy(),</span><br><span class="line">)</span><br></pre></td></tr></table></figure>
+<p>第二层，将参考输入、图像特征、mask logits 和完整质量分数保存为 NPZ，目标板编译引擎后执行相同输入，并与这些 Torch FP32 输出比较。</p>
+<p>参考数据包含 K=2、K=5 两组框。目标引擎固定 K=1，因此验收代码逐框调用，再与对应参考项比较。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">for</span> i <span class="keyword">in</span> <span class="built_in">range</span>(feeds[<span class="string">&quot;boxes&quot;</span>].shape[<span class="number">0</span>]):</span><br><span class="line">    outs = sess.run(&#123;</span><br><span class="line">        **feeds,</span><br><span class="line">        <span class="string">&quot;boxes&quot;</span>: feeds[<span class="string">&quot;boxes&quot;</span>][i:i + <span class="number">1</span>],</span><br><span class="line">    &#125;)</span><br><span class="line">    <span class="comment"># 将本框的 masks、iou 与对应 Torch 参考输出比较</span></span><br></pre></td></tr></table></figure>
+<h1 id="最终效果"><a href="#最终效果" class="headerlink" title="最终效果"></a>最终效果</h1><p>最终的推理加速为 1.7x，开销降低 61.3 %。</p>
+<p>推理加速不如 Yolo-World 的提升大，是因为虽然我们换推理框架到了 TensorRT，但为了内存开销逐框输入了识别框，这显然会带来性能开销，一增一减，最后就只有 1.7 倍了。</p>
+<p><img src="MobileSAM端侧推理优化信息图.png" alt="MobileSAM端侧推理优化信息图"></p>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta">文章作者: </span><span class="post-copyright-info"><a href="https://foreveryolo.github.io">ForeverYolo</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta">文章链接: </span><span class="post-copyright-info"><a href="https://foreveryolo.github.io/posts/43109/">https://foreveryolo.github.io/posts/43109/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta">版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来自 <a href="https://foreveryolo.github.io" target="_blank">ForeverYolo的博客</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E6%8E%A8%E7%90%86/">推理</a><a class="post-meta__tags" href="/tags/TensorRT/">TensorRT</a></div><div class="post_share"><div class="social-share" data-image="https://img.foreveryolo.top/blog/theme/fasdaqwec.jpg" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><div class="prev-post pull-left"><a href="/posts/45980/" title="LLM 推理基础概念"><img class="cover" src="https://img.foreveryolo.top/blog/covers/2727355.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of previous post"><div class="pagination-info"><div class="label">上一篇</div><div class="prev_info">LLM 推理基础概念</div></div></a></div><div class="next-post pull-right"><a href="/posts/761/" title="Yolo-World 端侧模型推理优化"><img class="cover" src="https://img.foreveryolo.top/blog/posts/3258240904576.png" onerror="onerror=null;src='/img/404.jpg'" alt="cover of next post"><div class="pagination-info"><div class="label">下一篇</div><div class="next_info">Yolo-World 端侧模型推理优化</div></div></a></div></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><div><a href="/posts/761/" title="Yolo-World 端侧模型推理优化"><img class="cover" src="https://img.foreveryolo.top/blog/posts/3258240904576.png" alt="cover"><div class="content is-center"><div class="date"><i class="far fa-calendar-alt fa-fw"></i> 2026-09-30</div><div class="title">Yolo-World 端侧模型推理优化</div></div></a></div><div><a href="/posts/45980/" title="LLM 推理基础概念"><img class="cover" src="https://img.foreveryolo.top/blog/covers/2727355.jpg" alt="cover"><div class="content is-center"><div class="date"><i class="far fa-calendar-alt fa-fw"></i> 2026-10-23</div><div class="title">LLM 推理基础概念</div></div></a></div><div><a href="/posts/28924/" title="PagedAttention &amp; vLLM 源码学习"><img class="cover" src="https://img.foreveryolo.top/blog/covers/40deed.jpeg" alt="cover"><div class="content is-center"><div class="date"><i class="far fa-calendar-alt fa-fw"></i> 2026-10-25</div><div class="title">PagedAttention &amp; vLLM 源码学习</div></div></a></div><div><a href="/posts/20335/" title="量化基础知识"><img class="cover" src="https://img.foreveryolo.top/blog/covers/9962026.jpg" alt="cover"><div class="content is-center"><div class="date"><i class="far fa-calendar-alt fa-fw"></i> 2026-11-03</div><div class="title">量化基础知识</div></div></a></div><div><a href="/posts/18567/" title="TeaCache 原理介绍"><img class="cover" src="https://img.foreveryolo.top/blog/posts/gfhsdaca.jpg" alt="cover"><div class="content is-center"><div class="date"><i class="far fa-calendar-alt fa-fw"></i> 2026-11-26</div><div class="title">TeaCache 原理介绍</div></div></a></div><div><a href="/posts/35842/" title="Ulysses 与 Ring Attention"><img class="cover" src="https://img.foreveryolo.top/blog/posts/4JSMg4JSM.jpg" alt="cover"><div class="content is-center"><div class="date"><i class="far fa-calendar-alt fa-fw"></i> 2026-11-27</div><div class="title">Ulysses 与 Ring Attention</div></div></a></div></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info"><div class="is-center"><div class="avatar-img"><img src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info__name">ForeverYolo</div><div class="author-info__description">这是ForeverYolo的博客网站</div></div><div class="card-info-data site-data is-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">78</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">35</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">12</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/ForeverYolo/"><i class="fab fa-github"></i><span>Follow Me</span></a><div class="card-info-social-icons is-center"><a class="social-icon" href="https://github.com/ForeverYolo/" target="_blank" title=""><i class="fab fa-github"></i></a><a class="social-icon" href="tencent://message/?uin=2572131118&amp;Site=Sambow&amp;Menu=yes" target="_blank" title="QQ"><i class="iconfont icon-QQ"></i></a><a class="social-icon" href="mailto:2572131118@qq.com" target="_blank" title="Email"><i class="fas fa-envelope"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">北大 CS 就读、记录、分享</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-1"><a class="toc-link" href="#SAM-%E6%A8%A1%E5%9E%8B%E4%BB%8B%E7%BB%8D"><span class="toc-number">1.</span> <span class="toc-text">SAM 模型介绍</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E8%BE%93%E5%85%A5%E4%B8%8E%E8%BE%93%E5%87%BA"><span class="toc-number">1.1.</span> <span class="toc-text">输入与输出</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E6%A8%A1%E5%9E%8B%E7%BB%93%E6%9E%84"><span class="toc-number">1.2.</span> <span class="toc-text">模型结构</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#Image-Encoder"><span class="toc-number">1.2.1.</span> <span class="toc-text">Image Encoder</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#Prompt-Encoder"><span class="toc-number">1.2.2.</span> <span class="toc-text">Prompt Encoder</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#Mask-Decoder"><span class="toc-number">1.2.3.</span> <span class="toc-text">Mask Decoder</span></a></li></ol></li></ol></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E6%8E%A8%E7%90%86%E4%BC%98%E5%8C%96"><span class="toc-number">2.</span> <span class="toc-text">推理优化</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%BE%E5%83%8F%E7%BC%96%E7%A0%81%E4%B8%80%E6%AC%A1%EF%BC%8C%E9%80%90%E6%A1%86%E8%A7%A3%E7%A0%81"><span class="toc-number">2.1.</span> <span class="toc-text">图像编码一次，逐框解码</span></a></li></ol></li><li class="toc-item toc-level-1"><a class="toc-link" href="#TensorRT-GEMV-%E6%95%B0%E5%80%BC%E9%97%AE%E9%A2%98"><span class="toc-number">3.</span> <span class="toc-text">TensorRT GEMV 数值问题</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#GEMV-%E4%BA%A7%E7%94%9F%E7%9A%84%E5%8E%9F%E5%9B%A0"><span class="toc-number">3.1.</span> <span class="toc-text">GEMV 产生的原因</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E9%97%AE%E9%A2%98%E5%AE%9A%E4%BD%8D%E8%BF%87%E7%A8%8B"><span class="toc-number">3.2.</span> <span class="toc-text">问题定位过程</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%B7%B2%E7%9F%A5%E9%97%AE%E9%A2%98%E4%B8%8E%E5%A4%84%E7%90%86%E6%96%B9%E5%90%91"><span class="toc-number">3.3.</span> <span class="toc-text">已知问题与处理方向</span></a></li></ol></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E8%AE%A1%E7%AE%97%E5%9B%BE%E7%AD%89%E4%BB%B7%E6%94%B9%E5%86%99"><span class="toc-number">4.</span> <span class="toc-text">计算图等价改写</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BF%9D%E6%8C%81%E5%8F%8C%E8%A1%8C%E8%BE%93%E5%85%A5%E8%B4%AF%E7%A9%BF-MLP"><span class="toc-number">4.1.</span> <span class="toc-text">保持双行输入贯穿 MLP</span></a></li></ol></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E7%B2%BE%E5%BA%A6%E4%BF%9D%E9%9A%9C"><span class="toc-number">5.</span> <span class="toc-text">精度保障</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%88%E9%AA%8C%E8%AF%81-Torch-wrapper%EF%BC%8C%E5%86%8D%E9%AA%8C%E8%AF%81-TensorRT"><span class="toc-number">5.1.</span> <span class="toc-text">先验证 Torch wrapper，再验证 TensorRT</span></a></li></ol></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E6%9C%80%E7%BB%88%E6%95%88%E6%9E%9C"><span class="toc-number">6.</span> <span class="toc-text">最终效果</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/posts/35842/" title="Ulysses 与 Ring Attention"><img src="https://img.foreveryolo.top/blog/posts/4JSMg4JSM.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Ulysses 与 Ring Attention"/></a><div class="content"><a class="title" href="/posts/35842/" title="Ulysses 与 Ring Attention">Ulysses 与 Ring Attention</a><time datetime="2026-11-27T14:15:44.000Z" title="发表于 2026-11-27 22:15:44">2026-11-27</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/18567/" title="TeaCache 原理介绍"><img src="https://img.foreveryolo.top/blog/posts/gfhsdaca.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="TeaCache 原理介绍"/></a><div class="content"><a class="title" href="/posts/18567/" title="TeaCache 原理介绍">TeaCache 原理介绍</a><time datetime="2026-11-26T12:47:54.000Z" title="发表于 2026-11-26 20:47:54">2026-11-26</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/51296/" title="DiT 架构介绍"><img src="https://img.foreveryolo.top/blog/posts/aaDwadgf.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="DiT 架构介绍"/></a><div class="content"><a class="title" href="/posts/51296/" title="DiT 架构介绍">DiT 架构介绍</a><time datetime="2026-11-25T10:17:11.000Z" title="发表于 2026-11-25 18:17:11">2026-11-25</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/20335/" title="量化基础知识"><img src="https://img.foreveryolo.top/blog/covers/9962026.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="量化基础知识"/></a><div class="content"><a class="title" href="/posts/20335/" title="量化基础知识">量化基础知识</a><time datetime="2026-11-03T14:15:43.000Z" title="发表于 2026-11-03 22:15:43">2026-11-03</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/28924/" title="PagedAttention &amp; vLLM 源码学习"><img src="https://img.foreveryolo.top/blog/covers/40deed.jpeg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="PagedAttention &amp; vLLM 源码学习"/></a><div class="content"><a class="title" href="/posts/28924/" title="PagedAttention &amp; vLLM 源码学习">PagedAttention &amp; vLLM 源码学习</a><time datetime="2026-10-25T14:03:38.000Z" title="发表于 2026-10-25 22:03:38">2026-10-25</time></div></div></div></div></div></div></main><footer id="footer"><div id="footer-wrap"><div class="copyright">&copy;2020 - 2026 By ForeverYolo</div><div class="framework-info"><span>框架 </span><a target="_blank" rel="noopener" href="https://hexo.io">Hexo</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly</a></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="浅色和深色模式转换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside_config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><span id="loading-status"></span><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="is-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据库加载中</span></div><div class="search-wrap"><div id="local-search-input"><div class="local-search-box"><input class="local-search-box--input" placeholder="搜索文章" type="text"/></div></div><hr/><div id="local-search-results"></div></div></div><div id="search-mask"></div></div><div><script src="/js/utils.js"></script><script src="/js/main.js"></script><script src="https://cdn.jsdelivr.net/npm/@fancyapps/ui/dist/fancybox.umd.min.js"></script><script src="/js/search/local-search.js"></script><div class="js-pjax"><script>if (!window.MathJax) {
+  window.MathJax = {
+    tex: {
+      inlineMath: [ ['$','$'], ["\\(","\\)"]],
+      tags: 'ams'
+    },
+    chtml: {
+      scale: 1.1
+    },
+    options: {
+      renderActions: {
+        findScript: [10, doc => {
+          for (const node of document.querySelectorAll('script[type^="math/tex"]')) {
+            const display = !!node.type.match(/; *mode=display/)
+            const math = new doc.options.MathItem(node.textContent, doc.inputJax[0], display)
+            const text = document.createTextNode('')
+            node.parentNode.replaceChild(text, node)
+            math.start = {node: text, delim: '', n: 0}
+            math.end = {node: text, delim: '', n: 0}
+            doc.math.push(math)
+          }
+        }, ''],
+        insertScript: [200, () => {
+          document.querySelectorAll('mjx-container').forEach(node => {
+            if (node.hasAttribute('display')) {
+              btf.wrap(node, 'div', { class: 'mathjax-overflow' })
+            } else {
+              btf.wrap(node, 'span', { class: 'mathjax-overflow' })
+            }
+          });
+        }, '', false]
+      }
+    }
+  }
+  
+  const script = document.createElement('script')
+  script.src = 'https://cdn.jsdelivr.net/npm/mathjax/es5/tex-mml-chtml.min.js'
+  script.id = 'MathJax-script'
+  script.async = true
+  document.head.appendChild(script)
+} else {
+  MathJax.startup.document.state(0)
+  MathJax.texReset()
+  MathJax.typeset()
+}</script></div><script src="/js/jquery.js"></script><script src="/js/foot.js"></script><canvas class="fireworks" mobile="true"></canvas><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/dist/fireworks.min.js"></script><script defer="defer" id="fluttering_ribbon" mobile="true" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/dist/canvas-fluttering-ribbon.min.js"></script><script id="canvas_nest" defer="defer" color="0,0,255" opacity="0.8" zIndex="-1" count="150" mobile="true" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/dist/canvas-nest.min.js"></script><script id="click-show-text" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/dist/click-show-text.min.js" data-mobile="true" data-text="青青子衿，悠悠我心。,纵我不往，子宁不嗣音？,青青子佩，悠悠我思。,纵我不往，子宁不来？,挑兮达兮，在城阙兮。,一日不见，如三月兮。,野有蔓草，零露漙兮。,有美一人，清扬婉兮。,邂逅相遇，适我愿兮。,野有蔓草，零露瀼瀼。,有美一人，婉如清扬。,邂逅相遇，与子偕臧。,没啦！别点啦!要循环啦!" data-fontsize="20px" data-random="false" async="async"></script><script async data-pjax src="//busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js"></script></div></body></html>
